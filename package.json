@@ -1,0 +1,27 @@
+{
+  "name": "temporal",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "nodemon .",
+    "prod": "node .",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "check-redis": "node scripts/check-redis.js",
+    "setup-users": "node scripts/setup-users.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "express": "^5.1.0",
+    "express-validator": "^7.3.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongodb": "^6.19.0",
+    "nodemailer": "^7.0.11",
+    "nodemon": "^3.1.10",
+    "redis": "^5.10.0"
+  }
+}
