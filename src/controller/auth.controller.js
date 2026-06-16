@@ -1,12 +1,47 @@
 import { generateToken } from "../services/token.service.js";
 import { findUsuarioByUsernameOrEmail } from "../model/usuario.model.js";
 import bcrypt from "bcrypt";
-import { saveOTP, getOTP, deleteOTP } from "../services/redis.service.js";
+import { saveOTP, getOTP, deleteOTP, blacklistToken } from "../services/redis.service.js";
 import { sendMail } from "../services/mail.service.js";
+import jwt from 'jsonwebtoken';
 
 // Generar OTP de 6 dígitos
 const generateOTP = () => {
     return Math.floor(100000 + Math.random() * 900000).toString();
+};
+
+// POST /auth/logout - Invalida el token colocando en blacklist
+export const logout = async (req, res) => {
+    try {
+        const authHeader = req.headers["authorization"];
+        if (!authHeader) {
+            return res.status(400).json({ success: false, msg: 'Authorization header requerido' });
+        }
+        const parts = authHeader.split(' ');
+        if (parts.length !== 2 || parts[0] !== 'Bearer') {
+            return res.status(400).json({ success: false, msg: 'Formato de Authorization inválido' });
+        }
+        const token = parts[1];
+
+        // Decodificar para obtener expiry
+        const decoded = jwt.decode(token);
+        let ttl = 3600; // default 1h
+        if (decoded && decoded.exp) {
+            const now = Math.floor(Date.now() / 1000);
+            ttl = Math.max(0, decoded.exp - now);
+        }
+
+        if (ttl <= 0) {
+            // token ya expirado
+            return res.status(200).json({ success: true, msg: 'Token ya expirado' });
+        }
+
+        await blacklistToken(token, ttl);
+        return res.status(200).json({ success: true, msg: 'Sesión cerrada correctamente' });
+    } catch (error) {
+        console.error('Error en logout:', error);
+        return res.status(500).json({ success: false, msg: 'Error interno del servidor' });
+    }
 };
 
 // POST /auth/login - Generación de OTP

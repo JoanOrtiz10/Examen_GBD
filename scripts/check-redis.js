@@ -1,9 +1,11 @@
 import { createClient } from 'redis';
 
-console.log('Verificando conexión a Redis...\n');
+const REDIS_URL = process.env.REDIS_URL || process.env.MEMURAI_URL || 'redis://localhost:6379';
+
+console.log(`Verificando conexión a Redis (${REDIS_URL})...\n`);
 
 const client = createClient({
-    url: 'redis://localhost:6379',
+    url: REDIS_URL,
     socket: {
         connectTimeout: 3000
     }
@@ -15,7 +17,7 @@ try {
     
     if (result === 'PONG') {
         console.log('Redis está funcionando correctamente!');
-        console.log('Conexión exitosa a localhost:6379\n');
+        console.log(`Conexión exitosa a ${REDIS_URL}\n`);
         
         // Probar operaciones básicas
         await client.setEx('test:key', 10, 'test-value');
@@ -30,7 +32,7 @@ try {
     await client.quit();
     process.exit(0);
 } catch (error) {
-    console.error('Redis NO está disponible\n');
+    console.error('Redis NO está disponible\n', error?.message || error);
     process.exit(1);
 }
 

@@ -3,10 +3,15 @@ import { createClient } from 'redis';
 
 const memoryStore = new Map();
 const memoryExpiry = new Map();
+const memoryBlacklist = new Map();
+const memoryBlacklistExpiry = new Map();
 
-// Crear cliente Redis
+// URL configurable (prefer REDIS_URL o MEMURAI_URL), por defecto localhost
+const REDIS_URL = process.env.REDIS_URL || process.env.MEMURAI_URL || 'redis://localhost:6380';
+
+// Crear cliente Redis (Memurai es compatible con el protocolo Redis)
 const client = createClient({
-    url: 'redis://localhost:6379',
+    url: REDIS_URL,
     socket: {
         reconnectStrategy: (retries) => {
             if (retries > 10) {
@@ -21,17 +26,18 @@ const client = createClient({
 
 let useMemoryStore = false;
 let isConnected = false;
-let connectionAttempted = false;
 
 client.on('error', (err) => {
-    // Solo mostrar error si no estamos usando memory store
-    if (!useMemoryStore) {
-        console.error('Redis Client Error:', err.message);
+    // Mostrar error y activar fallback a memoria si no hay conexión
+    console.error('Redis Client Error:', err?.message || err);
+    if (!client.isOpen) {
+        useMemoryStore = true;
+        isConnected = false;
     }
 });
 
 client.on('connect', () => {
-    console.log('Redis Client conectando...');
+    console.log(`Redis Client conectando (${REDIS_URL})...`);
 });
 
 client.on('ready', () => {
@@ -49,6 +55,13 @@ const cleanExpiredOTP = () => {
             memoryExpiry.delete(key);
         }
     }
+    // Limpiar blacklist en memoria
+    for (const [token, expiry] of memoryBlacklistExpiry.entries()) {
+        if (now > expiry) {
+            memoryBlacklist.delete(token);
+            memoryBlacklistExpiry.delete(token);
+        }
+    }
 };
 
 // Limpiar cada minuto
@@ -60,37 +73,75 @@ export const connectRedis = async () => {
         return null; // Retornar null indica que usamos memory store
     }
 
-    if (!isConnected && !connectionAttempted) {
-        connectionAttempted = true;
-        try {
-            if (!client.isOpen) {
-                // Intentar conectar con timeout
-                await Promise.race([
-                    client.connect(),
-                    new Promise((_, reject) => 
-                        setTimeout(() => reject(new Error('Timeout de conexión')), 5000)
-                    )
-                ]);
-            }
-            isConnected = true;
-            useMemoryStore = false;
-            console.log('Redis conectado exitosamente');
-            return client;
-        } catch (error) {
-            console.warn('No se pudo conectar a Redis:', error.message);
-            
-            useMemoryStore = true;
-            isConnected = false;
-            connectionAttempted = false;
-            return null; // Retornar null indica memory store
-        }
-    }
-    
     if (client.isOpen) {
         return client;
     }
-    
-    return null;
+
+    try {
+        // Intentar conectar con timeout
+        await Promise.race([
+            client.connect(),
+            new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('Timeout de conexión')), 5000)
+            )
+        ]);
+
+        isConnected = true;
+        useMemoryStore = false;
+        console.log('Redis conectado exitosamente');
+        return client;
+    } catch (error) {
+        console.warn('No se pudo conectar a Redis:', error?.message || error);
+        useMemoryStore = true;
+        isConnected = false;
+        return null; // Retornar null indica memory store
+    }
+};
+
+// Estado público para health checks
+export const getRedisStatus = () => {
+    return {
+        usingMemoryStore: !!useMemoryStore,
+        isConnected: !!isConnected,
+        url: REDIS_URL
+    };
+};
+
+// Blacklist tokens (logout) - guarda token en Redis o en memoria con TTL en segundos
+export const blacklistToken = async (token, ttlSeconds) => {
+    const redisClient = await connectRedis();
+    const key = `blacklist:${token}`;
+    if (redisClient) {
+        try {
+            await redisClient.setEx(key, ttlSeconds, '1');
+            return true;
+        } catch (err) {
+            console.error('Error guardando blacklist en Redis:', err?.message || err);
+            throw err;
+        }
+    } else {
+        memoryBlacklist.set(key, '1');
+        memoryBlacklistExpiry.set(key, Date.now() + ttlSeconds * 1000);
+        return true;
+    }
+};
+
+// Check if token is blacklisted
+export const isTokenBlacklisted = async (token) => {
+    const redisClient = await connectRedis();
+    const key = `blacklist:${token}`;
+    if (redisClient) {
+        try {
+            const val = await redisClient.get(key);
+            return !!val;
+        } catch (err) {
+            console.error('Error comprobando blacklist en Redis:', err?.message || err);
+            throw err;
+        }
+    } else {
+        cleanExpiredOTP(); // limpia expirados incluyendo blacklist
+        return memoryBlacklist.has(key);
+    }
 };
 
 // Guardar OTP en Redis o memoria con expiración de 5 minutos (300 segundos)

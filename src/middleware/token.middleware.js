@@ -1,8 +1,9 @@
 import jwt from "jsonwebtoken";
+import { isTokenBlacklisted } from "../services/redis.service.js";
 
 const JWT_SECRET = 'millavesecreta123*-';
 
-export const verifyToken = (req, res, next) => {
+export const verifyToken = async (req, res, next) => {
     try {
         // Obtener el token del header Authorization
         const authHeader = req.headers["authorization"];
@@ -25,6 +26,17 @@ export const verifyToken = (req, res, next) => {
         }
 
         const token = parts[1];
+
+        // Comprobar blacklist
+        try {
+            const blacklisted = await isTokenBlacklisted(token);
+            if (blacklisted) {
+                return res.status(401).json({ success: false, msg: 'Token invalidado (logout)' });
+            }
+        } catch (err) {
+            console.error('Error comprobando blacklist:', err);
+            // En caso de error al consultar blacklist, continuar a la verificación normal
+        }
 
         // Verificar el token JWT
         jwt.verify(token, JWT_SECRET, (error, decoded) => {
